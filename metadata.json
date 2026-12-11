@@ -1,0 +1,6 @@
+{
+  "name": "Stiktok",
+  "description": "Bilingual English & Arabic short-video social platform and installable PWA with creator monetization, live streaming, and direct messaging.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
