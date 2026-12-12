@@ -247,7 +247,6 @@ export interface PaymentProviderInfo {
   currencies: string[];
   configured: boolean;
   mode: 'live' | 'sandbox';
-  envVar: string;
 }
 
 export type NavTab =

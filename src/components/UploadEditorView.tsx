@@ -10,7 +10,7 @@ import {
   type VideoPost,
 } from '../types/stiktok';
 import { getT } from '../i18n/translations';
-import { auth } from '../lib/firebase';
+import { getAuthToken } from '../lib/authClient';
 import { publishVideo } from '../lib/dataService';
 
 interface UploadEditorViewProps {
@@ -137,12 +137,14 @@ export const UploadEditorView: React.FC<UploadEditorViewProps> = ({
 
     try {
       let uploadedVideoUrl: string | undefined;
-      if (mediaBlob && auth.currentUser) {
-        const token = await auth.currentUser.getIdToken();
+      if (mediaBlob) {
+        const token = getAuthToken();
         const resp = await fetch('/api/media/upload', {
           method: 'POST',
+          credentials: 'include',
           headers: {
-            Authorization: `Bearer ${token}`,
+            'X-Requested-With': 'Stiktok',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
             'Content-Type': mediaBlob.type || 'video/mp4',
           },
           body: mediaBlob,

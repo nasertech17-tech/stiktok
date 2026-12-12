@@ -7,7 +7,7 @@ import type {
   UserPublic,
 } from '../types/stiktok';
 import { getT } from '../i18n/translations';
-import { auth } from '../lib/firebase';
+import { apiFetch, getAuthToken } from '../lib/authClient';
 import { endLiveStream, sendLiveGiftEarning, startLiveStream } from '../lib/dataService';
 
 interface LiveStreamViewProps {
@@ -78,20 +78,16 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
     const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
     wsRef.current = ws;
 
-    ws.onopen = async () => {
-      if (auth.currentUser) {
-        try {
-          const token = await auth.currentUser.getIdToken();
-          ws.send(
-            JSON.stringify({
-              type: 'auth',
-              token,
-              handle: currentUser?.handle || 'creator',
-            }),
-          );
-        } catch {
-          // Proceed as guest
-        }
+    ws.onopen = () => {
+      const token = getAuthToken();
+      if (token) {
+        ws.send(
+          JSON.stringify({
+            type: 'auth',
+            token,
+            handle: currentUser?.handle || 'creator',
+          }),
+        );
       }
       ws.send(JSON.stringify({ type: 'live:join', streamId: activeStream.id }));
     };
@@ -212,19 +208,14 @@ export const LiveStreamView: React.FC<LiveStreamViewProps> = ({
   };
 
   const handleSendGift = async (amountUsd: number, giftName: string) => {
-    if (!currentUser || !auth.currentUser) {
+    if (!currentUser) {
       onRequireAuth();
       return;
     }
     if (!activeStream) return;
 
-    const token = await auth.currentUser.getIdToken();
-    await fetch('/api/payments/checkout', {
+    await apiFetch('/api/payments/checkout', {
       method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
       body: JSON.stringify({
         providerId: preferredProvider,
         amountUsd,

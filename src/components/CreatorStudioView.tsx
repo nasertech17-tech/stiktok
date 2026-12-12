@@ -21,7 +21,7 @@ import type {
   VideoPost,
 } from '../types/stiktok';
 import { getT } from '../i18n/translations';
-import { auth } from '../lib/firebase';
+import { apiFetch } from '../lib/authClient';
 import {
   cancelSubscription,
   createAdCampaign,
@@ -139,17 +139,16 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
   }
 
   const handleSubscribe = async (tier: SubscriptionTier, price: number) => {
-    if (!auth.currentUser) return;
     setBusy(true);
     setStatusMsg('');
     try {
-      const token = await auth.currentUser.getIdToken();
-      const resp = await fetch('/api/payments/checkout', {
+      const checkout = await apiFetch<{
+        approved?: boolean;
+        providerRef?: string;
+        providerId?: PaymentProviderId;
+        error?: string;
+      }>('/api/payments/checkout', {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
         body: JSON.stringify({
           providerId: preferredProvider,
           amountUsd: price,
@@ -158,13 +157,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
           targetId: tier,
         }),
       });
-      const checkout = (await resp.json()) as {
-        approved?: boolean;
-        providerRef?: string;
-        providerId?: PaymentProviderId;
-        error?: string;
-      };
-      if (!resp.ok || !checkout.approved) {
+      if (!checkout.approved) {
         throw new Error(checkout.error || 'Checkout failed');
       }
       const sub = await createSubscription({
@@ -196,7 +189,6 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
 
   const handleRequestPayout = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!auth.currentUser) return;
     const amt = Number(payoutAmount);
     if (!Number.isFinite(amt) || amt < 5) {
       setStatusMsg('Minimum payout is $5.00');
@@ -205,21 +197,14 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
     setBusy(true);
     setStatusMsg('');
     try {
-      const token = await auth.currentUser.getIdToken();
-      const resp = await fetch('/api/payments/payout', {
+      const data = await apiFetch<{ payoutId?: string; error?: string }>('/api/payments/payout', {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
         body: JSON.stringify({
           providerId: preferredProvider,
           amountUsd: amt,
           destinationLabel: payoutDest,
         }),
       });
-      const data = (await resp.json()) as { payoutId?: string; error?: string };
-      if (!resp.ok) throw new Error(data.error || 'Payout failed');
       const created = await recordPayoutRequest({
         creatorId: currentUser.uid,
         amountUsd: amt,

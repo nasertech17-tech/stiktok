@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Globe, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Check, Globe, Lock, Mail, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { AppLanguage, VideoCategory } from '../types/stiktok';
 import { LIMITS } from '../types/stiktok';
 import { getT } from '../i18n/translations';
@@ -9,8 +9,15 @@ interface AuthOnboardingModalProps {
   lang: AppLanguage;
   onChangeLang: (lang: AppLanguage) => void;
   defaultDisplayName?: string;
-  defaultEmail?: string;
-  onGoogleSignIn: () => Promise<void>;
+  defaultHandle?: string;
+  onSignIn: (email: string, password: string) => Promise<void>;
+  onRegister: (input: {
+    email: string;
+    password: string;
+    handle: string;
+    displayName: string;
+    language: AppLanguage;
+  }) => Promise<void>;
   onCompleteOnboarding: (data: {
     handle: string;
     displayName: string;
@@ -29,17 +36,24 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
   lang,
   onChangeLang,
   defaultDisplayName = '',
-  onGoogleSignIn,
+  defaultHandle = '',
+  onSignIn,
+  onRegister,
   onCompleteOnboarding,
   onClose,
 }) => {
   const t = getT(lang);
+  const [authTab, setAuthTab] = useState<'register' | 'login'>('register');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
   const [handle, setHandle] = useState(
-    defaultDisplayName
-      ? defaultDisplayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 20) || 'stiktok.creator'
-      : 'creator.studio',
+    defaultHandle ||
+      (defaultDisplayName
+        ? defaultDisplayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 20) || 'stiktok.creator'
+        : 'creator.studio'),
   );
   const [displayName, setDisplayName] = useState(defaultDisplayName || 'Stiktok Creator');
   const [bio, setBio] = useState('');
@@ -52,13 +66,24 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
     );
   };
 
-  const handleAuthClick = async () => {
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setBusy(true);
     setError('');
     try {
-      await onGoogleSignIn();
+      if (authTab === 'login') {
+        await onSignIn(email, password);
+      } else {
+        await onRegister({
+          email,
+          password,
+          handle,
+          displayName,
+          language: lang,
+        });
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed');
+      setError(err instanceof Error ? err.message : 'Authentication failed');
     } finally {
       setBusy(false);
     }
@@ -86,7 +111,7 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-[#0e0e13] p-6 space-y-5 shadow-2xl">
+      <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-[#0e0e13] p-6 space-y-5 shadow-2xl max-h-[92vh] overflow-y-auto">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <img src="/icon.svg" alt="Stiktok" className="w-8 h-8 rounded-lg" />
@@ -115,10 +140,97 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
         </div>
 
         {mode === 'auth' ? (
-          <div className="space-y-5">
-            <div className="space-y-2">
+          <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-4">
+            <div className="space-y-1.5">
               <h2 className="font-display text-2xl font-bold text-white leading-tight">{t.auth.welcomeTitle}</h2>
               <p className="text-sm text-zinc-400 leading-relaxed">{t.auth.welcomeSubtitle}</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 rounded-xl border border-zinc-800 bg-[#16161d] p-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('register');
+                  setError('');
+                }}
+                className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  authTab === 'register' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {t.auth.signUp}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('login');
+                  setError('');
+                }}
+                className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  authTab === 'login' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {t.auth.signIn}
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              {authTab === 'register' && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium text-zinc-300">{t.auth.handleLabel}</span>
+                    <input
+                      type="text"
+                      required
+                      maxLength={LIMITS.HANDLE_MAX}
+                      value={handle}
+                      onChange={(e) => setHandle(e.target.value)}
+                      className="w-full min-h-[42px] rounded-xl border border-zinc-800 bg-[#16161d] px-3 text-sm text-white focus:border-[#00E5FF] focus:outline-none"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-medium text-zinc-300">{t.auth.displayNameLabel}</span>
+                    <input
+                      type="text"
+                      required
+                      maxLength={LIMITS.DISPLAY_NAME_MAX}
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="w-full min-h-[42px] rounded-xl border border-zinc-800 bg-[#16161d] px-3 text-sm text-white focus:border-[#00E5FF] focus:outline-none"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-[#00E5FF]" />
+                  <span>{t.auth.emailLabel}</span>
+                </span>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="creator@stiktok.app"
+                  className="w-full min-h-[44px] rounded-xl border border-zinc-800 bg-[#16161d] px-3.5 text-sm text-white focus:border-[#00E5FF] focus:outline-none"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#FF2A7A]" />
+                  <span>{t.auth.passwordLabel}</span>
+                </span>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full min-h-[44px] rounded-xl border border-zinc-800 bg-[#16161d] px-3.5 text-sm text-white focus:border-[#00E5FF] focus:outline-none"
+                />
+              </label>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs text-zinc-300">
@@ -141,20 +253,13 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
             )}
 
             <button
-              type="button"
+              type="submit"
               disabled={busy}
-              onClick={() => void handleAuthClick()}
-              className="w-full min-h-[48px] flex items-center justify-center gap-3 rounded-xl bg-white text-black font-semibold text-sm hover:bg-zinc-200 disabled:opacity-60 transition-colors cursor-pointer"
+              className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#FF2A7A] to-[#00E5FF] text-black font-bold text-sm hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer"
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24">
-                <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97Z" />
-                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
-                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
-                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
-              </svg>
-              <span>{busy ? '...' : t.auth.continueWithGoogle}</span>
+              {busy ? '...' : authTab === 'login' ? t.auth.signIn : t.auth.signUp}
             </button>
-          </div>
+          </form>
         ) : (
           <form onSubmit={(e) => void handleOnboardingSubmit(e)} className="space-y-4">
             <div>
