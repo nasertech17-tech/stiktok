@@ -21,8 +21,8 @@ import type {
   VideoPost,
 } from '../types/stiktok';
 import { getT } from '../i18n/translations';
-import { apiFetch } from '../lib/authClient';
 import {
+  apiAuthedFetch,
   cancelSubscription,
   createAdCampaign,
   createSubscription,
@@ -142,7 +142,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
     setBusy(true);
     setStatusMsg('');
     try {
-      const checkout = await apiFetch<{
+      const checkout = await apiAuthedFetch<{
         approved?: boolean;
         providerRef?: string;
         providerId?: PaymentProviderId;
@@ -197,7 +197,7 @@ export const CreatorStudioView: React.FC<CreatorStudioViewProps> = ({
     setBusy(true);
     setStatusMsg('');
     try {
-      const data = await apiFetch<{ payoutId?: string; error?: string }>('/api/payments/payout', {
+      const data = await apiAuthedFetch<{ payoutId?: string; error?: string }>('/api/payments/payout', {
         method: 'POST',
         body: JSON.stringify({
           providerId: preferredProvider,

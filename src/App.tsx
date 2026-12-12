@@ -12,22 +12,21 @@ import {
   Settings,
   User as UserIcon,
 } from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from 'firebase/auth';
+import { auth, googleProvider } from './lib/firebase';
 import {
   blockUser,
-  completeOnboarding,
-  getSessionMe,
+  createUserProfile,
+  getUserPrivate,
   getUserPublic,
+  isVideoLikedByUser,
   listActiveAds,
   listBlockedUsers,
   listFollowingIds,
   listLiveStreams,
-  listMyLikedVideoIds,
   listPublicCreators,
   listPublicVideos,
   listSavedVideos,
-  loginAccount,
-  logoutAccount,
-  registerAccount,
   submitReport,
   toggleFollowCreator,
   toggleLikeVideo,
@@ -76,6 +75,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>('feed');
   const [authReady, setAuthReady] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [currentUser, setCurrentUser] = useState<UserPublic | null>(null);
   const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
   const [isAdminUser, setIsAdminUser] = useState(false);
@@ -143,40 +143,48 @@ export default function App() {
     setCloudStreams(streams);
   }, []);
 
-  const hydrateUserRelations = useCallback(async (uid: string) => {
-    const [follows, saved, blocked, liked] = await Promise.all([
+  const hydrateUserRelations = useCallback(async (uid: string, videosToCheck: VideoPost[]) => {
+    const [follows, saved, blocked] = await Promise.all([
       listFollowingIds(uid).catch(() => []),
       listSavedVideos(uid).catch(() => []),
       listBlockedUsers(uid).catch(() => []),
-      listMyLikedVideoIds().catch(() => []),
     ]);
     setFollowingIds(follows);
     setSavedVideos(saved);
     setBlockedList(blocked);
-    setLikedIds(new Set(liked));
+
+    const cloudSample = videosToCheck.filter((v) => !v.isShowcase).slice(0, 20);
+    if (cloudSample.length > 0) {
+      const checks = await Promise.all(
+        cloudSample.map((v) => isVideoLikedByUser(v.id, uid).catch(() => false)),
+      );
+      const nextLiked = new Set<string>();
+      cloudSample.forEach((v, idx) => {
+        if (checks[idx]) nextLiked.add(v.id);
+      });
+      setLikedIds(nextLiked);
+    }
   }, []);
 
   const refreshUserState = useCallback(
     async (uid: string) => {
-      const [pub, me] = await Promise.all([
+      const [pub, priv] = await Promise.all([
         getUserPublic(uid).catch(() => null),
-        getSessionMe().catch(() => null),
+        getUserPrivate(uid).catch(() => null),
       ]);
       if (!pub || pub.isDeleted) {
         setCurrentUser(null);
         setUserPrivate(null);
-        setIsAdminUser(false);
         return;
       }
       setCurrentUser(pub);
-      if (me?.privateSettings) {
-        setUserPrivate(me.privateSettings);
-        setPreferredProvider(me.privateSettings.preferredPaymentProvider);
+      setUserPrivate(priv);
+      if (priv?.preferredPaymentProvider) {
+        setPreferredProvider(priv.preferredPaymentProvider);
       }
-      if (me?.isAdmin !== undefined) setIsAdminUser(Boolean(me.isAdmin));
-      await hydrateUserRelations(pub.uid);
+      await hydrateUserRelations(pub.uid, cloudVideos);
     },
-    [hydrateUserRelations],
+    [hydrateUserRelations, cloudVideos],
   );
 
   useEffect(() => {
@@ -184,39 +192,44 @@ export default function App() {
   }, [refreshPublicCatalog]);
 
   useEffect(() => {
-    let cancelled = false;
-    void getSessionMe()
-      .then(async (session) => {
-        if (cancelled) return;
-        setAuthReady(true);
-        if (session.authenticated && session.user && !session.user.isDeleted) {
-          setCurrentUser(session.user);
-          setUserPrivate(session.privateSettings || null);
-          if (session.privateSettings?.preferredPaymentProvider) {
-            setPreferredProvider(session.privateSettings.preferredPaymentProvider);
-          }
-          setIsAdminUser(Boolean(session.isAdmin));
-          if (session.needsOnboarding) {
-            setShowAuthModal('onboarding');
-          }
-          await hydrateUserRelations(session.user.uid);
-        } else {
-          setCurrentUser(null);
-          setUserPrivate(null);
-          setFollowingIds([]);
-          setSavedVideos([]);
-          setBlockedList([]);
-          setLikedIds(new Set());
-          setIsAdminUser(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setAuthReady(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [hydrateUserRelations]);
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      setAuthReady(true);
+      if (!fbUser) {
+        setCurrentUser(null);
+        setUserPrivate(null);
+        setFollowingIds([]);
+        setSavedVideos([]);
+        setBlockedList([]);
+        setLikedIds(new Set());
+        setIsAdminUser(false);
+        return;
+      }
+
+      setIsAdminUser(fbUser.email === 'technaser866@gmail.com');
+      const pub = await getUserPublic(fbUser.uid).catch(() => null);
+      if (!pub || pub.isDeleted) {
+        setCurrentUser(null);
+        setUserPrivate(null);
+        setShowAuthModal('onboarding');
+        return;
+      }
+
+      const priv = await getUserPrivate(fbUser.uid).catch(() => null);
+      setCurrentUser(pub);
+      setUserPrivate(priv);
+      if (priv?.preferredPaymentProvider) {
+        setPreferredProvider(priv.preferredPaymentProvider);
+      }
+      setShowAuthModal(null);
+    });
+    return () => unsub();
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !currentUser) return;
+    void hydrateUserRelations(currentUser.uid, cloudVideos);
+  }, [authReady, currentUser?.uid, cloudVideos, hydrateUserRelations]);
 
   const mergedVideos = useMemo(() => {
     const ids = new Set(cloudVideos.map((v) => v.id));
@@ -244,35 +257,13 @@ export default function App() {
   const savedIds = useMemo(() => new Set(savedVideos.map((s) => s.videoId)), [savedVideos]);
   const blockedIds = useMemo(() => new Set(blockedList.map((b) => b.blockedUserId)), [blockedList]);
 
-  const handleSignIn = async (email: string, password: string) => {
-    const session = await loginAccount({ email, password });
-    if (session.user) {
-      setCurrentUser(session.user);
-      setUserPrivate(session.privateSettings || null);
-      if (session.privateSettings?.preferredPaymentProvider) {
-        setPreferredProvider(session.privateSettings.preferredPaymentProvider);
-      }
-      setIsAdminUser(Boolean(session.isAdmin));
-      setShowAuthModal(session.needsOnboarding ? 'onboarding' : null);
-      await hydrateUserRelations(session.user.uid);
-      await refreshPublicCatalog();
-    }
-  };
-
-  const handleRegister = async (input: {
-    email: string;
-    password: string;
-    handle: string;
-    displayName: string;
-    language: AppLanguage;
-  }) => {
-    const session = await registerAccount(input);
-    if (session.user) {
-      setCurrentUser(session.user);
-      setUserPrivate(session.privateSettings || null);
-      setIsAdminUser(Boolean(session.isAdmin));
+  const handleGoogleSignIn = async () => {
+    const result = await signInWithPopup(auth, googleProvider);
+    const pub = await getUserPublic(result.user.uid).catch(() => null);
+    if (!pub || pub.isDeleted) {
       setShowAuthModal('onboarding');
-      await refreshPublicCatalog();
+    } else {
+      setShowAuthModal(null);
     }
   };
 
@@ -284,24 +275,27 @@ export default function App() {
     interests: string[];
     isCreator: boolean;
   }) => {
-    const { user, privateSettings } = await completeOnboarding({
+    if (!firebaseUser) return;
+    const { publicProfile, privateProfile } = await createUserProfile({
+      uid: firebaseUser.uid,
+      email: firebaseUser.email || '',
       handle: data.handle,
       displayName: data.displayName,
       bio: data.bio,
+      avatarUrl: firebaseUser.photoURL || undefined,
       language: data.language,
       interests: data.interests,
       isCreator: data.isCreator,
     });
     setLang(data.language);
-    setCurrentUser(user);
-    setUserPrivate(privateSettings);
+    setCurrentUser(publicProfile);
+    setUserPrivate(privateProfile);
     setShowAuthModal(null);
-    await hydrateUserRelations(user.uid);
     await refreshPublicCatalog();
   };
 
   const handleSignOut = async () => {
-    await logoutAccount();
+    await signOut(auth);
     setCurrentUser(null);
     setUserPrivate(null);
     setFollowingIds([]);
@@ -827,10 +821,8 @@ export default function App() {
           mode={showAuthModal}
           lang={lang}
           onChangeLang={handleChangeLanguage}
-          defaultDisplayName={currentUser?.displayName || ''}
-          defaultHandle={currentUser?.handle || ''}
-          onSignIn={handleSignIn}
-          onRegister={handleRegister}
+          defaultDisplayName={firebaseUser?.displayName || currentUser?.displayName || ''}
+          onGoogleSignIn={handleGoogleSignIn}
           onCompleteOnboarding={handleCompleteOnboarding}
           onClose={() => setShowAuthModal(null)}
         />

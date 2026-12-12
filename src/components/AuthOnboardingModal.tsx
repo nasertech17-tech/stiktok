@@ -1,23 +1,16 @@
 import React, { useState } from 'react';
-import { Check, Globe, Lock, Mail, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, Globe, ShieldAlert, ShieldCheck, Sparkles, X } from 'lucide-react';
 import type { AppLanguage, VideoCategory } from '../types/stiktok';
 import { LIMITS } from '../types/stiktok';
 import { getT } from '../i18n/translations';
+import { firebaseProjectId } from '../lib/firebase';
 
 interface AuthOnboardingModalProps {
   mode: 'auth' | 'onboarding';
   lang: AppLanguage;
   onChangeLang: (lang: AppLanguage) => void;
   defaultDisplayName?: string;
-  defaultHandle?: string;
-  onSignIn: (email: string, password: string) => Promise<void>;
-  onRegister: (input: {
-    email: string;
-    password: string;
-    handle: string;
-    displayName: string;
-    language: AppLanguage;
-  }) => Promise<void>;
+  onGoogleSignIn: () => Promise<void>;
   onCompleteOnboarding: (data: {
     handle: string;
     displayName: string;
@@ -36,29 +29,28 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
   lang,
   onChangeLang,
   defaultDisplayName = '',
-  defaultHandle = '',
-  onSignIn,
-  onRegister,
+  onGoogleSignIn,
   onCompleteOnboarding,
   onClose,
 }) => {
   const t = getT(lang);
-  const [authTab, setAuthTab] = useState<'register' | 'login'>('register');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [unauthorizedDomain, setUnauthorizedDomain] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
 
   const [handle, setHandle] = useState(
-    defaultHandle ||
-      (defaultDisplayName
-        ? defaultDisplayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 20) || 'stiktok.creator'
-        : 'creator.studio'),
+    defaultDisplayName
+      ? defaultDisplayName.toLowerCase().replace(/[^a-z0-9_.]/g, '').slice(0, 20) || 'stiktok.creator'
+      : 'creator.studio',
   );
   const [displayName, setDisplayName] = useState(defaultDisplayName || 'Stiktok Creator');
   const [bio, setBio] = useState('');
   const [interests, setInterests] = useState<string[]>(['music', 'art', 'travel']);
   const [isCreator, setIsCreator] = useState(true);
+
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const authorizedDomainsUrl = `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`;
 
   const toggleInterest = (cat: string) => {
     setInterests((prev) =>
@@ -66,26 +58,33 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
     );
   };
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleClick = async () => {
     setBusy(true);
     setError('');
+    setUnauthorizedDomain(false);
     try {
-      if (authTab === 'login') {
-        await onSignIn(email, password);
-      } else {
-        await onRegister({
-          email,
-          password,
-          handle,
-          displayName,
-          language: lang,
-        });
-      }
+      await onGoogleSignIn();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed');
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      const msg = err instanceof Error ? err.message : 'Sign in failed';
+      if (code === 'auth/unauthorized-domain' || msg.includes('auth/unauthorized-domain')) {
+        setUnauthorizedDomain(true);
+      } else {
+        setError(msg);
+      }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleCopyDomain = async () => {
+    if (!currentHost) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedDomain(true);
+      window.setTimeout(() => setCopiedDomain(false), 2000);
+    } catch {
+      // ignore clipboard error
     }
   };
 
@@ -140,97 +139,10 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
         </div>
 
         {mode === 'auth' ? (
-          <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-4">
-            <div className="space-y-1.5">
+          <div className="space-y-5">
+            <div className="space-y-2">
               <h2 className="font-display text-2xl font-bold text-white leading-tight">{t.auth.welcomeTitle}</h2>
               <p className="text-sm text-zinc-400 leading-relaxed">{t.auth.welcomeSubtitle}</p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-zinc-800 bg-[#16161d] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('register');
-                  setError('');
-                }}
-                className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                  authTab === 'register' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                {t.auth.signUp}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthTab('login');
-                  setError('');
-                }}
-                className={`min-h-[38px] rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                  authTab === 'login' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                {t.auth.signIn}
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              {authTab === 'register' && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <label className="block space-y-1">
-                    <span className="text-xs font-medium text-zinc-300">{t.auth.handleLabel}</span>
-                    <input
-                      type="text"
-                      required
-                      maxLength={LIMITS.HANDLE_MAX}
-                      value={handle}
-                      onChange={(e) => setHandle(e.target.value)}
-                      className="w-full min-h-[42px] rounded-xl border border-zinc-800 bg-[#16161d] px-3 text-sm text-white focus:border-[#00E5FF] focus:outline-none"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-xs font-medium text-zinc-300">{t.auth.displayNameLabel}</span>
-                    <input
-                      type="text"
-                      required
-                      maxLength={LIMITS.DISPLAY_NAME_MAX}
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      className="w-full min-h-[42px] rounded-xl border border-zinc-800 bg-[#16161d] px-3 text-sm text-white focus:border-[#00E5FF] focus:outline-none"
-                    />
-                  </label>
-                </div>
-              )}
-
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5 text-[#00E5FF]" />
-                  <span>{t.auth.emailLabel}</span>
-                </span>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="creator@stiktok.app"
-                  className="w-full min-h-[44px] rounded-xl border border-zinc-800 bg-[#16161d] px-3.5 text-sm text-white focus:border-[#00E5FF] focus:outline-none"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-zinc-300 flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-[#FF2A7A]" />
-                  <span>{t.auth.passwordLabel}</span>
-                </span>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full min-h-[44px] rounded-xl border border-zinc-800 bg-[#16161d] px-3.5 text-sm text-white focus:border-[#00E5FF] focus:outline-none"
-                />
-              </label>
             </div>
 
             <div className="grid grid-cols-2 gap-3 text-xs text-zinc-300">
@@ -246,6 +158,47 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
               </div>
             </div>
 
+            {unauthorizedDomain && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 space-y-2.5 text-xs">
+                <div className="flex items-center gap-2 font-semibold text-amber-300">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
+                  <span>{t.auth.unauthorizedDomainTitle}</span>
+                </div>
+                <p className="text-zinc-300 leading-relaxed">{t.auth.unauthorizedDomainDesc}</p>
+                {currentHost && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-black/60 px-2.5 py-2">
+                    <code className="text-[11px] font-mono-num text-[#00E5FF] truncate">{currentHost}</code>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDomain()}
+                      className="inline-flex items-center gap-1 rounded-md bg-zinc-800 px-2 py-1 text-[11px] text-white hover:bg-zinc-700 shrink-0 cursor-pointer"
+                    >
+                      {copiedDomain ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedDomain ? t.auth.copiedDomain : t.auth.copyDomain}</span>
+                    </button>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={authorizedDomainsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 border border-zinc-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:border-[#00E5FF]"
+                  >
+                    <span>{t.auth.openFirebaseConsole}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleClick()}
+                    className="rounded-lg bg-[#00E5FF] px-3 py-1.5 text-[11px] font-bold text-black cursor-pointer"
+                  >
+                    {t.auth.retrySignIn}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {error && (
               <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-300">
                 {error}
@@ -253,13 +206,14 @@ export const AuthOnboardingModal: React.FC<AuthOnboardingModalProps> = ({
             )}
 
             <button
-              type="submit"
+              type="button"
               disabled={busy}
-              className="w-full min-h-[48px] rounded-xl bg-gradient-to-r from-[#FF2A7A] to-[#00E5FF] text-black font-bold text-sm hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer"
+              onClick={() => void handleGoogleClick()}
+              className="w-full min-h-[48px] flex items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#FF2A7A] to-[#00E5FF] text-black font-bold text-sm hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer"
             >
-              {busy ? '...' : authTab === 'login' ? t.auth.signIn : t.auth.signUp}
+              <span>{busy ? '...' : t.auth.continueWithGoogle}</span>
             </button>
-          </form>
+          </div>
         ) : (
           <form onSubmit={(e) => void handleOnboardingSubmit(e)} className="space-y-4">
             <div>

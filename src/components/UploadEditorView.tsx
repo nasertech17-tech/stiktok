@@ -10,8 +10,7 @@ import {
   type VideoPost,
 } from '../types/stiktok';
 import { getT } from '../i18n/translations';
-import { getAuthToken } from '../lib/authClient';
-import { publishVideo } from '../lib/dataService';
+import { publishVideo, uploadMediaToStorage } from '../lib/dataService';
 
 interface UploadEditorViewProps {
   lang: AppLanguage;
@@ -138,23 +137,7 @@ export const UploadEditorView: React.FC<UploadEditorViewProps> = ({
     try {
       let uploadedVideoUrl: string | undefined;
       if (mediaBlob) {
-        const token = getAuthToken();
-        const resp = await fetch('/api/media/upload', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'X-Requested-With': 'Stiktok',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            'Content-Type': mediaBlob.type || 'video/mp4',
-          },
-          body: mediaBlob,
-        });
-        if (!resp.ok) {
-          const data = (await resp.json().catch(() => ({}))) as { error?: string };
-          throw new Error(data.error || 'Video upload failed.');
-        }
-        const data = (await resp.json()) as { url: string };
-        uploadedVideoUrl = data.url;
+        uploadedVideoUrl = await uploadMediaToStorage(currentUser.uid, mediaBlob);
       }
 
       const parsedTags = (description.match(/#[\p{L}\p{N}_]+/gu) || [])

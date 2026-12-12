@@ -9,7 +9,7 @@ import {
   type UserPublic,
 } from '../types/stiktok';
 import { getT } from '../i18n/translations';
-import { getAuthToken } from '../lib/authClient';
+import { auth } from '../lib/firebase';
 import {
   getOrCreateConversation,
   listConversations,
@@ -80,11 +80,15 @@ export const MessagesNotificationsView: React.FC<MessagesNotificationsViewProps>
     wsRef.current = ws;
 
     ws.onopen = () => {
-      const token = getAuthToken();
-      if (token) {
-        ws.send(JSON.stringify({ type: 'auth', token, handle: currentUser?.handle || 'user' }));
-      }
-      ws.send(JSON.stringify({ type: 'dm:join', conversationId: selectedConv.id }));
+      void (async () => {
+        const token = await auth.currentUser?.getIdToken().catch(() => undefined);
+        if (token && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'auth', token, handle: currentUser?.handle || 'user' }));
+        }
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'dm:join', conversationId: selectedConv.id }));
+        }
+      })();
     };
 
     ws.onmessage = (ev) => {
